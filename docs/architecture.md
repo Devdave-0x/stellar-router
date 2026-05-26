@@ -442,3 +442,153 @@ Sensitive operations (contract upgrades, role changes) go through router-timeloc
 
 **Benefit**: Detects and mitigates admin key compromise.
 
+## State Management & Contract Communication
+
+### Persistent Storage Strategy
+
+Each contract uses Soroban persistent storage for state:
+
+```rust
+// State is stored with explicit persistence keys
+env.storage().persistent()
+    .set(&DataKey::RouteMap(route_name), &route_data)
+```
+
+**State Ownership**:
+- **router-core**: Routes and global pause flag
+- **router-registry**: Versioned addresses and deprecation status
+- **router-access**: Roles, admins, blacklists
+- **router-middleware**: Rate limit counters, circuit breaker state
+- **router-timelock**: Pending operations and execution timeline
+- **router-multicall**: Batch configuration (max size limits only, not call history)
+
+### Cross-Contract Invocation Pattern
+
+Contracts communicate through Soroban's native cross-contract call mechanism:
+
+```rust
+// In router-core
+let registry_result = env.invoke_contract::<Address>(
+    &registry_address,
+    &Symbol::new(&env, "get_latest"),
+    &args
+);
+```
+
+**Call Direction**:
+```
+router-core
+  ├─→ router-registry (get_latest)
+  ├─→ router-access (has_role)
+  └─→ router-middleware (pre_call, post_call)
+
+router-middleware
+  ├─→ router-timelock (check_pending_delay)
+  └─→ router-multicall (execute_batch)
+```
+
+### Event Emission
+
+All state changes emit events for off-chain indexing:
+
+```rust
+// Example: RouteResolved event
+env.events().publish(
+    (Symbol::new(&env, "route_resolved"), route_name),
+    (caller, resolved_address, timestamp)
+);
+```
+
+**Event Types**:
+- **RouteResolved**: `(route, caller, address, timestamp)`
+- **CircuitOpened**: `(route, failure_count, timestamp)`
+- **AdminTransferred**: `(old_admin, new_admin, timestamp)`
+- **OperationQueued**: `(operation_id, delay_secs, timestamp)`
+
+## API Contracts & Type Definitions
+
+### Common Types
+
+```rust
+// Generic error type
+pub enum Error {
+    Unauthorized,
+    RateLimited,
+    CircuitOpen,
+    NotFound,
+    AlreadyExists,
+    InvalidInput,
+}
+
+// Route metadata
+pub struct Route {
+    pub name: Symbol,
+    pub address: Address,
+    pub version: u32,
+    pub enabled: bool,
+    pub paused: bool,
+}
+
+// Batch call definition
+pub struct Call {
+    pub contract: Address,
+    pub function: Symbol,
+    pub args: Vec<Value>,
+    pub required: bool,  // true = fail batch, false = skip
+}
+
+// Batch result
+pub struct BatchResult {
+    pub success_count: u32,
+    pub failed_count: u32,
+    pub results: Vec<CallResult>,
+}
+```
+
+## Performance Considerations
+
+### Contract Execution
+
+- **router-core resolution**: ~500ms (includes RPC latency)
+- **Rate limit check**: ~50ms per-route state read
+- **RBAC validation**: ~100ms with role lookup
+
+### Off-Chain Components
+
+- **Metrics exporter scrape**: ~2-5s for all six contracts
+- **API server simulation**: ~500ms-1s per transaction
+- **WebSocket broadcast**: <10ms per update
+
+### Optimization Strategies
+
+1. **Contract State Caching**: Off-chain components cache contract state between scrapes
+2. **Lazy Role Loading**: router-access loads roles on-demand
+3. **Event Batching**: Multiple route changes emit single batch event
+4. **Circuit Breaker Caching**: Middleware caches breaker state locally for 1-minute windows
+
+## Testing Architecture
+
+### Unit Tests
+
+Each contract has isolated unit tests with mock storage and events:
+- 8 tests for router-core
+- 7 tests for router-access
+- 6+ tests per other contracts
+
+### Integration Tests
+
+Cross-contract tests verify interactions:
+- Route resolution with versioning
+- Authorization enforcement across contracts
+- Timelock execution and cancellation
+
+### Load Testing
+
+Artillery-based load tests for:
+- Concurrent route resolutions
+- Rate limit enforcement under load
+- Metrics exporter scrape performance
+
+See `integration-tests/` and `scripts/load-test.sh` for details.
+
+
