@@ -94,3 +94,95 @@ curl https://soroban-testnet.stellar.org/health | jq '.network'
 
 # In your code, ensure passphrase matches RPC network
 ```
+
+---
+
+## Contract Not Initialized or Found
+
+### Problem: "Contract not found"
+
+**Symptoms**:
+- api-server returns `ContractNotFound` error
+- metrics-exporter fails with `Contract does not exist`
+- Logs show contract address is null or invalid
+
+**Root Causes**:
+1. Contract ID is incorrect or not yet deployed
+2. Contract was deployed to wrong network
+3. Environment variable `ROUTER_*_CONTRACT_ID` is not set
+
+**Resolution**:
+
+```bash
+# 1. Verify contract is deployed
+export SOROBAN_RPC_URL="https://soroban-testnet.stellar.org"
+stellar contract info --id CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4
+
+# 2. Check environment variables are set
+echo "Core: $ROUTER_CORE_CONTRACT_ID"
+echo "Registry: $ROUTER_REGISTRY_CONTRACT_ID"
+echo "Middleware: $ROUTER_MIDDLEWARE_CONTRACT_ID"
+echo "Access: $ROUTER_ACCESS_CONTRACT_ID"
+echo "Timelock: $ROUTER_TIMELOCK_CONTRACT_ID"
+echo "Multicall: $ROUTER_MULTICALL_CONTRACT_ID"
+
+# 3. Deploy contracts if not found
+cd contracts && for dir in router-*/; do
+    cd "$dir"
+    stellar contract build
+    stellar contract deploy --network testnet
+    cd ..
+done
+
+# 4. Set environment variables from deployment output
+export ROUTER_CORE_CONTRACT_ID="C..."
+# ... repeat for all contracts
+```
+
+### Problem: "Contract state is empty or uninitialized"
+
+**Symptoms**:
+- Route lookups return null/empty results
+- "Admin not set" or "Contract not initialized" errors
+- All operations fail with `UnauthorizedError`
+
+**Root Causes**:
+1. Contract deployed but `initialize()` was never called
+2. Admin keypair was not set after deployment
+3. Initial routes/roles were not registered
+
+**Resolution**:
+
+```bash
+# 1. Initialize the router-core contract
+stellar contract invoke \
+  --id $ROUTER_CORE_CONTRACT_ID \
+  --network testnet \
+  -- initialize \
+  --admin $ADMIN_ACCOUNT
+
+# 2. Set admin for router-access
+stellar contract invoke \
+  --id $ROUTER_ACCESS_CONTRACT_ID \
+  --network testnet \
+  -- transfer_super_admin \
+  --caller $ADMIN_ACCOUNT \
+  --new_admin $ADMIN_ACCOUNT
+
+# 3. Register an initial route
+stellar contract invoke \
+  --id $ROUTER_REGISTRY_CONTRACT_ID \
+  --network testnet \
+  -- register \
+  --caller $ADMIN_ACCOUNT \
+  --name "my-first-route" \
+  --address $TARGET_CONTRACT_ID \
+  --version 1
+
+# 4. Verify state
+stellar contract invoke \
+  --id $ROUTER_REGISTRY_CONTRACT_ID \
+  --network testnet \
+  -- get_latest \
+  --name "my-first-route"
+```
