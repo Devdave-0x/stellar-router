@@ -68,3 +68,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Docker Compose integration with Prometheus and Grafana
 - Prometheus alerting rules for operational monitoring
 
+### Features
+
+#### Security
+- Multi-signature support via Stellar native accounts
+- Admin key rotation via `transfer_admin` / `transfer_super_admin`
+- Replay protection through transaction sequence numbers
+- Nonce-based HTTP request replay detection (api-server middleware)
+- Blacklist enforcement across all role assignments
+
+#### Reliability
+- Circuit breaker pattern for failure isolation
+- Graceful degradation with optional vs. required calls
+- Event logging for all state-changing operations
+- Exporter health checks and metrics staleness detection
+
+#### Developer Experience
+- Comprehensive SDK documentation
+- Plugin system for liquidity providers
+- WebSocket real-time transaction tracking
+- Transaction fee estimation before execution
+- Grafana dashboard template included
+
+### Building & Testing
+
+- Integrated test suite with 42+ tests across all contracts
+- Integration tests for cross-contract interactions
+- Load testing tools (artillery-based and custom scripts)
+- Docker Compose environment for local development
+- CI/CD pipeline with automated testing and builds
+
+
