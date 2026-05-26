@@ -98,4 +98,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Docker Compose environment for local development
 - CI/CD pipeline with automated testing and builds
 
+## Versioning Policy
+
+We follow [Semantic Versioning](https://semver.org/):
+
+- **MAJOR**: Breaking changes to contract interfaces or off-chain APIs
+- **MINOR**: New functionality added in a backward-compatible manner
+- **PATCH**: Bug fixes and non-breaking improvements
+
+## Migration Guide
+
+For upgrading between versions:
+1. Review the changelog entry for your current → target version
+2. Check for any breaking changes marked with ⚠️
+3. Follow upgrade instructions in `docs/upgrading.md`
+4. Test migrations in testnet before mainnet
+
+## Contributing
+
+When adding changes, please:
+1. Update this CHANGELOG under `[Unreleased]` section
+2. Follow the "Added", "Changed", "Deprecated", "Removed", "Fixed", "Security" categories
+3. Link to related GitHub issues using `#123` format
+4. Keep entries concise and user-focused
+
+## Previous Releases
+
+Check the `metrics/CHANGELOG.md` for the metrics-exporter component's independent release history.
+
 
