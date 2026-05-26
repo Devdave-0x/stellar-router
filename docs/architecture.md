@@ -246,3 +246,199 @@ When a client requests route resolution:
    - Return address to client
    - Emit event with resolution metadata
 
+## Off-Chain Components
+
+### router-api-server
+
+**Purpose**: Provide developers with transaction simulation and real-time tracking.
+
+**Architecture**:
+- Accepts HTTP POST requests with contract invocation details
+- Simulates transactions using Soroban RPC simulation endpoint
+- WebSocket server for real-time transaction status updates
+- Maintains in-memory cache of recent transactions
+
+**Key Endpoints**:
+```
+POST /simulate    - Preview transaction outcome
+GET  /health      - Health check
+WS   /ws          - Transaction status feed
+```
+
+**Data Flow**:
+```mermaid
+graph LR
+    Dev["Developer Client"]
+    API["api-server"]
+    RPC["Soroban RPC"]
+    Cache["Transaction Cache"]
+    
+    Dev -->|POST /simulate| API
+    API -->|sim/invoke| RPC
+    RPC -->|result| API
+    API -->|cache| Cache
+    API -->|response| Dev
+    
+    Dev -->|WS /ws| API
+    Cache -->|status update| Dev
+```
+
+### router-metrics-exporter
+
+**Purpose**: Export contract metrics in Prometheus format for monitoring and alerting.
+
+**Architecture**:
+- Polls Soroban RPC at configurable intervals (default 15s)
+- Reads contract state variables for each deployed router contract
+- Exposes `/metrics` endpoint in Prometheus text format
+- Runs as standalone service, can be containerized
+
+**Metrics Categories**:
+- **Contract State**: `router_*_total`, `router_*_paused`, `router_*_circuit_open`
+- **Health**: `router_up`, `router_scrape_errors_total`, `router_scrape_duration_seconds`
+- **Performance**: Histograms for scrape latency, counters for errors
+
+**Data Flow**:
+```mermaid
+graph LR
+    Contracts["Router Contracts<br/>(on-chain)"]
+    RPC["Soroban RPC"]
+    Exporter["metrics-exporter<br/>(poll loop)"]
+    Prometheus["Prometheus"]
+    Grafana["Grafana"]
+    Alertmanager["Alertmanager"]
+    
+    Exporter -->|query state| RPC
+    RPC -->|contract data| Exporter
+    Exporter -->|/metrics| Prometheus
+    Prometheus -->|evaluate rules| Prometheus
+    Prometheus -->|alert| Alertmanager
+    Prometheus -->|scrape| Grafana
+    Grafana -->|visualize| Dashboard["On-Call Dashboard"]
+```
+
+## Deployment Architecture
+
+### Local Development
+
+```mermaid
+graph TB
+    subgraph "Developer Machine"
+        VSCode["VS Code"]
+        Docker["Docker Desktop"]
+    end
+    
+    subgraph "Docker Compose Stack"
+        Soroban["Stellar Testnet<br/>(via SDK)"]
+        Contracts["Router Contracts"]
+        API["api-server:8080"]
+        Metrics["metrics-exporter:9090"]
+        Prometheus["Prometheus:9090"]
+        Grafana["Grafana:3000"]
+    end
+    
+    VSCode -->|build/test| Docker
+    Docker -->|deploy| Contracts
+    API -->|query| Soroban
+    Metrics -->|scrape| Soroban
+    Prometheus -->|scrape| Metrics
+    Grafana -->|query| Prometheus
+```
+
+### Production Deployment
+
+```mermaid
+graph TB
+    subgraph "Load Balancer"
+        LB["nginx/HAProxy"]
+    end
+    
+    subgraph "API Tier"
+        API1["api-server:1"]
+        API2["api-server:2"]
+        API3["api-server:3"]
+    end
+    
+    subgraph "Monitoring Tier"
+        Metrics["metrics-exporter"]
+    end
+    
+    subgraph "Prometheus Stack"
+        Prom["Prometheus"]
+        AM["Alertmanager"]
+    end
+    
+    subgraph "Observability"
+        Grafana["Grafana"]
+        Loki["Loki (optional)"]
+    end
+    
+    subgraph "Stellar Mainnet"
+        Contracts["Router Contracts"]
+        RPC["Soroban RPC"]
+    end
+    
+    Client["Clients"]
+    Client -->|/simulate| LB
+    LB -->|route| API1
+    LB -->|route| API2
+    LB -->|route| API3
+    
+    API1 -->|query| RPC
+    Metrics -->|poll| RPC
+    Metrics -->|export| Prom
+    Prom -->|rules| AM
+    Prom -->|query| Grafana
+    AM -->|alert| OpsTeam["Ops Team"]
+```
+
+## Key Design Decisions
+
+### 1. Layered Responsibility
+
+Each contract handles exactly one concern:
+- **Core**: Routing dispatch
+- **Registry**: Address versioning
+- **Access**: Authorization
+- **Middleware**: Pre/post processing
+- **Timelock**: Delayed execution
+- **Multicall**: Batch processing
+
+**Benefit**: Contracts stay small, testable, and upgradeable independently.
+
+### 2. Off-Chain Separation
+
+Monitoring and simulation are off-chain because:
+- Soroban contracts cannot open network sockets
+- Off-chain components don't hold keys (read-only or fire-and-forget)
+- Easier to update off-chain logic without contract upgrade
+
+**Benefit**: Operational flexibility and separation of concerns.
+
+### 3. Backward Compatibility via Versioning
+
+router-registry supports multiple versions of each contract address:
+- Deploying a new contract doesn't invalidate the route
+- Old versions can be deprecated gradually
+- `get_latest()` returns newest active version
+
+**Benefit**: Zero-downtime deployments and graceful migration paths.
+
+### 4. Circuit Breaker Pattern
+
+router-middleware tracks consecutive failures per route:
+- If failures exceed threshold, route is circuit-open
+- Prevents cascading failures into dependent systems
+- Manual reset required (prevents silent recovery issues)
+
+**Benefit**: Fault isolation and faster incident detection.
+
+### 5. Admin Key Protection via Timelock
+
+Sensitive operations (contract upgrades, role changes) go through router-timelock:
+- Requires minimum delay (typically 24h)
+- Can be cancelled during delay window
+- Provides audit trail
+
+**Benefit**: Detects and mitigates admin key compromise.
+
