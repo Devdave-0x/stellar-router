@@ -591,4 +591,63 @@ Artillery-based load tests for:
 
 See `integration-tests/` and `scripts/load-test.sh` for details.
 
+## Security Considerations
+
+### Threat Model
+
+- **Trust Boundary**: Admin keypair (protected via multi-sig recommended)
+- **Off-Chain**: Read-only or fire-and-forget (no signing keys held)
+- **On-Chain**: All mutations require admin or role authorization
+
+### Attack Vectors & Mitigations
+
+| Threat | Impact | Mitigation |
+|--------|--------|-----------|
+| Admin key compromise | Attacker can register malicious routes | Use multi-sig, rotate keys via timelock |
+| Route resolution hijacking | Attacker redirects traffic to malicious contract | RBAC + circuit breaker + event monitoring |
+| Rate limit bypass | DDoS vector | Per-route rate limits + global pause |
+| Replay attacks | Resend old transactions | Soroban sequence numbers + nonce middleware |
+| Storage exhaustion | DoS via large batches | `max_batch_size` limit + storage fees |
+
+For complete security guidance, see [docs/security.md](security.md).
+
+## Monitoring & Observability
+
+### Key Metrics to Monitor
+
+```
+# Circuit breaker health
+router_middleware_circuit_open == 0
+
+# Route availability
+rate(router_core_total_routed[5m]) > 0
+
+# Error rate
+router_middleware_failure_count < 3
+
+# Scraper health
+router_up == 1
+
+# Rate limit pressure
+router_middleware_rate_limit_hits > 0
+```
+
+### Alerting Rules
+
+See [metrics/alerts.yml](../metrics/alerts.yml) for 15 pre-configured alerting rules covering:
+- Circuit breaker trips
+- High error rates
+- Rate limit violations
+- Exporter health issues
+
+## References
+
+- **Soroban Docs**: https://developers.stellar.org/docs/learn/concepts/soroban-overview
+- **Security Guide**: [docs/security.md](security.md)
+- **Plugin System**: [docs/plugin-system.md](plugin-system.md)
+- **Metrics Setup**: [metrics/README.md](../metrics/README.md)
+- **Integration Tests**: [integration-tests/README.md](../integration-tests/tests/README.md)
+- **Keep a Changelog**: https://keepachangelog.com/
+
+
 
