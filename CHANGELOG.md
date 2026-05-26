@@ -48,3 +48,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Batch failure handling with success/failure counts
 - Public execute_batch interface (not admin-only)
 - Configurable maximum batch size
+
+### Off-Chain Components
+
+#### router-api-server
+- Off-chain API server for transaction simulation and preview
+- Real-time transaction status tracking via WebSocket
+- Route breakdown analysis and fee estimation
+- Estimated fee calculation with surge multiplier detection
+- Transaction status events (PENDING, SUBMITTED, CONFIRMED, FAILED)
+
+#### router-metrics-exporter
+- Prometheus/OpenTelemetry metrics exporter for contract state polling
+- Scrapes all six router contracts at configurable intervals
+- Exposes standard metrics: `router_*` prefixed counters, gauges, and histograms
+- Contract-level metrics for circuit breaker state, call counts, and failure tracking
+- Exporter health metrics (scrape duration, error counts, uptime)
+- Docker support with multi-stage build
+- Docker Compose integration with Prometheus and Grafana
+- Prometheus alerting rules for operational monitoring
+
