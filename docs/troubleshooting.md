@@ -335,3 +335,220 @@ stellar contract invoke \
   --caller $ADMIN_ACCOUNT \
   --route "my-route"
 ```
+
+---
+
+## Docker and Deployment Issues
+
+### Problem: "Docker container exits immediately"
+
+**Symptoms**:
+- Container starts then immediately stops
+- `docker logs container_name` shows error but no traceback
+- Dockerfile build succeeds but run fails
+
+**Root Causes**:
+1. Environment variables not set inside container
+2. RPC endpoint unreachable from container network
+3. Port is already in use on host
+4. Permissions issue writing to volume mounts
+
+**Resolution**:
+
+```bash
+# 1. Check container logs for detailed error
+docker logs container_name
+docker logs --tail 50 container_name  # Last 50 lines
+
+# 2. Verify environment variables are set in docker-compose.yml
+# or passed via -e flag
+docker run -e SOROBAN_RPC_URL="https://soroban-testnet.stellar.org" \
+           -e ROUTER_CORE_CONTRACT_ID="C..." \
+           stellar-router:latest
+
+# 3. Check if RPC endpoint is reachable from container
+docker run --rm \
+  stellar-router:latest \
+  curl -I https://soroban-testnet.stellar.org/
+
+# 4. Verify port is not in use on host
+netstat -tuln | grep 9090  # metrics-exporter
+netstat -tuln | grep 8080  # api-server
+
+# 5. If port is in use, either:
+# a) Kill the process on that port
+# b) Change port mapping in docker-compose.yml
+```
+
+### Problem: "Docker Compose network connectivity issues"
+
+**Symptoms**:
+- api-server can't reach Prometheus
+- metrics-exporter can't reach Soroban RPC
+- `docker-compose logs` shows connection refused
+
+**Root Causes**:
+1. Service names are incorrect in configuration
+2. Services haven't fully started yet
+3. Network is not created properly
+
+**Resolution**:
+
+```bash
+# 1. Verify all services are running
+docker-compose ps
+# Should show all services with "Up" status
+
+# 2. Check service names match docker-compose.yml
+# Services communicate via <service_name>:<port>
+docker-compose exec api-server \
+  curl http://prometheus:9090/health
+
+# 3. Wait for services to be healthy
+docker-compose up --wait
+# Or manually wait
+sleep 10
+
+# 4. Check Docker network
+docker network ls
+docker network inspect stellar-router_default
+
+# 5. Rebuild and restart if needed
+docker-compose down
+docker-compose build
+docker-compose up
+```
+
+### Problem: "Grafana dashboard is empty / no metrics"
+
+**Symptoms**:
+- Grafana loads but shows no data
+- "No data" in all dashboard panels
+- Prometheus scrape target shows "DOWN"
+
+**Root Causes**:
+1. metrics-exporter is not running or crashed
+2. Prometheus scrape configuration is incorrect
+3. Prometheus → exporter network connectivity issue
+4. Contract state is empty (no metrics to export)
+
+**Resolution**:
+
+```bash
+# 1. Verify metrics-exporter is running
+docker-compose ps router-metrics-exporter
+# Should show "Up"
+
+# 2. Check metrics-exporter logs
+docker-compose logs router-metrics-exporter
+
+# 3. Verify metrics endpoint is working
+curl http://localhost:9090/metrics
+# Should return Prometheus-format metrics
+
+# 4. Check Prometheus scrape target
+# Visit http://localhost:9090 (Prometheus)
+# Go to Status → Targets
+# Should show "router-metrics-exporter" as "UP"
+
+# 5. Verify Prometheus can reach exporter
+docker-compose exec prometheus \
+  curl http://router-metrics-exporter:9090/metrics
+
+# 6. Check contracts are deployed and initialized
+# Empty contracts produce no metrics
+docker-compose exec router-metrics-exporter /bin/bash
+curl http://$SOROBAN_RPC_URL -X POST \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"getLedgerEntries","params":[{"keys":["..."]}]}'
+```
+
+### Problem: "Permission denied when writing to Docker volume"
+
+**Symptoms**:
+- Container fails with `Permission denied` writing to `/var/log`
+- Volume mounts work on development machine but fail in CI/CD
+- Error: `failed to open file: permission denied`
+
+**Root Causes**:
+1. Container is running as non-root but volume owned by root
+2. File permissions don't match container user
+3. SELinux or AppArmor restrictions
+
+**Resolution**:
+
+```bash
+# 1. Check volume ownership on host
+ls -la /path/to/volume
+
+# 2. Ensure volume directory is writable
+chmod 755 /path/to/volume
+
+# 3. In Dockerfile, create non-root user with correct permissions
+# Example:
+RUN useradd -m -u 1000 appuser && \
+    chown -R appuser:appuser /app
+USER appuser
+
+# 4. Or adjust docker-compose.yml volume permissions
+volumes:
+  - ./logs:/app/logs:rw  # Ensure :rw (read-write)
+
+# 5. For CI/CD, ensure volume directory exists before running container
+mkdir -p ./logs
+chmod 777 ./logs  # CI/CD might run as different user
+```
+
+---
+
+## General Debugging Tips
+
+### Enable Debug Logging
+
+```bash
+# Set log level to DEBUG
+export RUST_LOG=debug
+cargo run -p metrics
+
+# Or with docker-compose
+environment:
+  - RUST_LOG=debug
+```
+
+### Inspect Contract State Directly
+
+```bash
+# Query contract storage
+stellar contract invoke \
+  --id $CONTRACT_ID \
+  --network testnet \
+  -- get_admin
+
+# List all stored keys
+soroban contract inspect --id $CONTRACT_ID
+```
+
+### Check Transaction History
+
+```bash
+# View failed transactions
+curl "https://horizon-testnet.stellar.org/accounts/$ACCOUNT_ID/transactions?order=desc&limit=10"
+
+# Get detailed transaction info
+curl "https://horizon-testnet.stellar.org/transactions/$TX_HASH"
+```
+
+---
+
+## Getting Help
+
+If you're still stuck:
+
+1. **Check the logs**: Always run with `RUST_LOG=debug` for detailed output
+2. **Review the architecture**: See [docs/architecture.md](architecture.md)
+3. **Security guide**: See [docs/security.md](security.md)
+4. **GitHub issues**: Search for similar issues or create a new one
+5. **Community**: Join the Stellar developer community on Discord
+
+See [README.md](../README.md) for links to documentation and community resources.
+
