@@ -186,3 +186,152 @@ stellar contract invoke \
   -- get_latest \
   --name "my-first-route"
 ```
+
+---
+
+## Authentication and Authorization Failures
+
+### Problem: "Unauthorized - caller does not have required role"
+
+**Symptoms**:
+- Transactions fail with `Unauthorized` error
+- Admin operations fail even with correct keypair
+- Logs show `has_role(address, "router_admin") = false`
+
+**Root Causes**:
+1. Admin role was not granted to your account
+2. Using wrong keypair (different from one that deployed contracts)
+3. Account is blacklisted
+4. Role name is misspelled (case-sensitive)
+
+**Resolution**:
+
+```bash
+# 1. Check if your account has the required role
+stellar contract invoke \
+  --id $ROUTER_ACCESS_CONTRACT_ID \
+  --network testnet \
+  -- has_role \
+  --address $YOUR_ACCOUNT \
+  --role "router_admin"
+# Expected: true
+
+# 2. Check if your account is blacklisted
+stellar contract invoke \
+  --id $ROUTER_ACCESS_CONTRACT_ID \
+  --network testnet \
+  -- is_blacklisted \
+  --address $YOUR_ACCOUNT
+# Expected: false
+
+# 3. Grant the role (if you're super admin)
+stellar contract invoke \
+  --id $ROUTER_ACCESS_CONTRACT_ID \
+  --network testnet \
+  -- grant_role \
+  --caller $SUPER_ADMIN_ACCOUNT \
+  --role "router_admin" \
+  --member $YOUR_ACCOUNT
+
+# 4. Verify role was granted
+stellar contract invoke \
+  --id $ROUTER_ACCESS_CONTRACT_ID \
+  --network testnet \
+  -- has_role \
+  --address $YOUR_ACCOUNT \
+  --role "router_admin"
+```
+
+### Problem: "Rate limit exceeded"
+
+**Symptoms**:
+- Route operations fail with `RateLimited` error
+- Logs show `Rate limit exceeded: 100 calls per 60s`
+- Sudden failures after many requests
+
+**Root Causes**:
+1. Account exceeded per-route rate limit
+2. Global router is rate-limited
+3. Rate limit window hasn't reset
+
+**Resolution**:
+
+```bash
+# 1. Check current rate limit for a route
+stellar contract invoke \
+  --id $ROUTER_MIDDLEWARE_CONTRACT_ID \
+  --network testnet \
+  -- get_rate_limit \
+  --route "my-route"
+
+# 2. Wait for rate limit window to reset
+# Windows are typically 60 seconds
+sleep 60
+
+# 3. Increase rate limit (if you're admin)
+stellar contract invoke \
+  --id $ROUTER_MIDDLEWARE_CONTRACT_ID \
+  --network testnet \
+  -- set_rate_limit \
+  --caller $ADMIN_ACCOUNT \
+  --route "my-route" \
+  --max_calls 500 \
+  --window_secs 60
+
+# 4. For development/testing, disable rate limiting
+stellar contract invoke \
+  --id $ROUTER_MIDDLEWARE_CONTRACT_ID \
+  --network testnet \
+  -- enable_route \
+  --caller $ADMIN_ACCOUNT \
+  --route "my-route" \
+  --enabled false
+# Then re-enable when done testing
+```
+
+### Problem: "Circuit breaker open - route unavailable"
+
+**Symptoms**:
+- Route operations fail with `CircuitOpen` error
+- Logs show `Circuit breaker is open for route: my-route`
+- Route was working but suddenly fails
+
+**Root Causes**:
+1. Route target contract is failing consistently
+2. Target contract is deployed but has bugs
+3. Target contract address is incorrect
+
+**Resolution**:
+
+```bash
+# 1. Check circuit breaker status
+stellar contract invoke \
+  --id $ROUTER_MIDDLEWARE_CONTRACT_ID \
+  --network testnet \
+  -- get_circuit_status \
+  --route "my-route"
+
+# 2. Verify target contract exists and is healthy
+stellar contract info --id $TARGET_CONTRACT_ID
+
+# 3. Test target contract directly
+stellar contract invoke \
+  --id $TARGET_CONTRACT_ID \
+  --network testnet \
+  -- your_function_name
+
+# 4. If target contract has bugs, fix and redeploy:
+# - Deploy new version of target contract
+# - Register new address in router-registry
+# - Create new route version or update existing route
+
+# 5. Manual circuit breaker reset (if admin)
+# Note: stellar-router uses manual reset (doesn't auto-recover)
+# This is by design to prevent silent failures
+stellar contract invoke \
+  --id $ROUTER_MIDDLEWARE_CONTRACT_ID \
+  --network testnet \
+  -- reset_circuit \
+  --caller $ADMIN_ACCOUNT \
+  --route "my-route"
+```
